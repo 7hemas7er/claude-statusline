@@ -185,6 +185,54 @@ expect "line 1: identity+context" "$out" 'ctx ▰▰▰▰▱▱▱▱▱▱ 43%
 expect "line 2: cost and quota"  "$out" '$1.23 +10/-2 ⏱ 2m05s ◷ 5h 12%'
 [ -s "$W/stderr" ] && not_ok "no stderr" "$(cat "$W/stderr")" || ok "no stderr"
 
+# Context window. context_window_size is the model maximum; used_percentage is
+# Claude Code's, rounded, and computed on the auto-compact window, which the status
+# line resolves from env, flag and settings and checks against those numbers.
+CH=$W/ctxhome
+mkdir -p "$CH/.claude" "$W/proj/.claude"
+ctx() {  # $1=size $2=tokens $3=used [$4=model id]; env as given by the caller
+  jq -n --argjson s "$1" --argjson t "$2" --argjson u "$3" --arg m "${4:-claude-opus-5-5}" \
+     --arg d "$W/proj" '{
+    workspace: {current_dir: $d, project_dir: $d}, model: {id: $m, display_name: "Opus"},
+    context_window: {context_window_size: $s, total_input_tokens: $t, used_percentage: $u}}' |
+  env -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u DISABLE_COMPACT -u DISABLE_AUTO_COMPACT \
+    HOME=$CH bash "$ROOT/statusline-command.sh" 2>"$W/stderr" | sed -E "s/$ESC\[[0-9;]*m//g"
+}
+ctx_env() {  # $1=VAR=value, then as ctx
+  local e=$1; shift
+  jq -n --argjson s "$1" --argjson t "$2" --argjson u "$3" --arg d "$W/proj" '{
+    workspace: {current_dir: $d, project_dir: $d}, model: {id: "claude-opus-5-5", display_name: "Opus"},
+    context_window: {context_window_size: $s, total_input_tokens: $t, used_percentage: $u}}' |
+  env -u CLAUDE_CODE_AUTO_COMPACT_WINDOW -u DISABLE_COMPACT -u DISABLE_AUTO_COMPACT \
+    HOME=$CH "$e" bash "$ROOT/statusline-command.sh" 2>"$W/stderr" | sed -E "s/$ESC\[[0-9;]*m//g"
+}
+
+echo '{}' > "$CH/.claude/settings.json"
+expect "ctx: auto on a 1M model is 400k" "$(ctx 1000000 109432 27)" '27% /400k auto · max 1M'
+expect "ctx: auto on a 200k model"       "$(ctx 200000 86000 43)"   '43% /200k auto'
+reject "ctx: no max at the model limit"  "$(ctx 200000 86000 43)"   'max'
+
+echo '{"autoCompactWindow": 250000, "modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 700000}}}' \
+  > "$CH/.claude/settings.json"
+expect "ctx: modelSettings beats top level"  "$(ctx 1000000 109432 16)" '16% /700k · max 1M'
+expect "ctx: [1m] suffix is stripped"        "$(ctx 1000000 109432 16 'claude-opus-5-5[1m]')" '/700k'
+expect "ctx: top level for other models"     "$(ctx 1000000 109432 44 claude-sonnet-5-5)" '44% /250k · max 1M'
+
+echo '{"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": "auto"}}}' > "$W/proj/.claude/settings.local.json"
+expect "ctx: project local settings first"   "$(ctx 1000000 109432 27)" '27% /400k auto'
+rm "$W/proj/.claude/settings.local.json"
+
+expect "ctx: env beats settings"     "$(ctx_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=1M 1000000 109432 11)" '11% /1M'
+expect "ctx: env with k suffix"      "$(ctx_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=500k 1000000 109432 22)" '22% /500k · max 1M'
+expect "ctx: env capped at model"    "$(ctx_env CLAUDE_CODE_AUTO_COMPACT_WINDOW=2M 200000 86000 43)" '43% /200k'
+expect "ctx: compaction disabled"    "$(ctx_env DISABLE_COMPACT=1 1000000 109432 11)" '11% /1M'
+
+echo '{}' > "$CH/.claude/settings.json"
+expect "ctx: off in /config, from Claude's numbers" "$(ctx 1000000 109432 11)" '11% ~/1M'
+expect "ctx: other auto, snapped to a round value"  "$(ctx 1000000 109432 36)" '36% ~/300k · max 1M'
+expect "ctx: early session keeps settings"          "$(ctx 1000000 12000 3)"   '3% /400k auto'
+[ -s "$W/stderr" ] && not_ok "ctx: no stderr" "$(cat "$W/stderr")" || ok "ctx: no stderr"
+
 echo y > "$W/r/f.txt"; echo n > "$W/r/new.txt"
 expect "git: two changes" "$(render "$W/r")" '✱2'
 

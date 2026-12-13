@@ -3,7 +3,7 @@
 A two-line status line for [Claude Code](https://claude.com/claude-code).
 
 ```
-user@host:dir │ Opus ctx ▰▰▰▰▱▱▱▱▱▱ 43% /200k
+user@host:dir │ Opus 5.5 ctx ▰▰▰▱▱▱▱▱▱▱ 27% /400k auto · max 1M
 ⚙ high │ ⎇ main ↑1 ✱3 │ ▶ GSD phase │ $1.23 +10/-2 ⏱ 2m05s ◷ 5h 12% · 7g 33%
 ```
 
@@ -14,6 +14,26 @@ user@host:dir │ Opus ctx ▰▰▰▰▱▱▱▱▱▱ 43% /200k
 
 The 7-day quota is colored by pace rather than by absolute value: it turns yellow or
 red when the current rate would run out before the reset.
+
+## Context window
+
+The bar measures the context against the auto-compact window, which is where
+Claude Code compacts, not against the model maximum. Claude Code computes
+`used_percentage` on that window (since v2.1.336) but does not pass it to the
+status line, so the script resolves it the way Claude Code does:
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `--autocompact`, then `autoCompactWindow`
+in the managed, local project, project and user settings, with
+`modelSettings.<model>` winning over the top-level value in the same file. `auto`, or
+no value, is 400k on models with a native 1M window and the model window otherwise.
+
+- `/400k auto · max 1M`: window from `auto`, and the model maximum when it is larger.
+- `/600k`: window set explicitly.
+- `~/1M`: the resolved window does not match Claude Code's percentage (for example
+  auto-compact turned off in `/config`, which the script does not read), so the window
+  is the one Claude Code's numbers imply.
+
+The percentage is recomputed from `total_input_tokens`, because Claude Code rounds it
+to a whole number.
 
 ## Install
 
